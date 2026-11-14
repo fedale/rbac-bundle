@@ -44,6 +44,13 @@ final class FedaleRbacBundle extends AbstractBundle
      */
     public const ASSIGNMENT_TENANT = 'fedale_rbac.assignment_tenant_context';
 
+    /**
+     * TenantContextInterface the item graph and the rules belong to: the app's
+     * context with tables per tenant, GlobalTenantContext with
+     * tenancy.scoped_assignments (one graph shared by every tenant).
+     */
+    public const GRAPH_TENANT = 'fedale_rbac.graph_tenant_context';
+
     public function configure(DefinitionConfigurator $definition): void
     {
         $definition->rootNode()
