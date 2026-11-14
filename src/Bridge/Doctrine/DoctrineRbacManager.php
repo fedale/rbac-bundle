@@ -12,11 +12,14 @@ use Fedale\RbacBundle\Contract\RbacManagerInterface;
 use Fedale\RbacBundle\Contract\TenantContextInterface;
 use Fedale\RbacBundle\Enum\AuthItemType;
 use Psr\Cache\CacheItemPoolInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
 /**
- * Doctrine implementation of the RBAC write API. Each mutation flushes and
- * invalidates the affected cache (item graph / rule) so subsequent decisions
- * immediately see the new state.
+ * Doctrine implementation of the RBAC write API. Each mutation flushes,
+ * invalidates the affected cache (item graph / rule) and resets what the bundle
+ * keeps in memory ($memos: the graphs, the rules, the role hierarchy, the
+ * assignments), so subsequent decisions in the same process immediately see the
+ * new state.
  *
  * Fail-loud: inconsistent operations (missing item, duplicates) throw — this is
  * an administrative tool, not a silent API.
@@ -27,6 +30,8 @@ final class DoctrineRbacManager implements RbacManagerInterface
         private readonly EntityManagerInterface $em,
         private readonly ?CacheItemPoolInterface $cache = null,
         private readonly ?TenantContextInterface $tenants = null,
+        /** @var iterable<ResetInterface> */
+        private readonly iterable $memos = [],
     ) {
     }
 
@@ -144,6 +149,7 @@ final class DoctrineRbacManager implements RbacManagerInterface
         $this->em->persist(new AuthAssignment($authItem, $userId, $tenantId));
         $this->em->flush();
         // Assignments are not persistently cached (per-request memoization only).
+        $this->resetMemos();
     }
 
     public function revoke(string $userId, string $item, string $tenantId = TenantContextInterface::GLOBAL): void
@@ -160,6 +166,7 @@ final class DoctrineRbacManager implements RbacManagerInterface
 
         $this->em->remove($assignment);
         $this->em->flush();
+        $this->resetMemos();
     }
 
     public function addRule(string $name, ?string $serviceId = null, ?string $expression = null): void
@@ -224,11 +231,20 @@ final class DoctrineRbacManager implements RbacManagerInterface
     private function invalidateGraph(): void
     {
         $this->cache?->deleteItem(CacheKeys::items($this->tenantId()));
+        $this->resetMemos();
     }
 
     private function invalidateRule(string $name): void
     {
         $this->cache?->deleteItem(CacheKeys::rule($name, $this->tenantId()));
+        $this->resetMemos();
+    }
+
+    private function resetMemos(): void
+    {
+        foreach ($this->memos as $memo) {
+            $memo->reset();
+        }
     }
 
     /** The tenant whose graph is written: the current one (its RBAC schema). */

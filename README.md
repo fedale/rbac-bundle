@@ -400,7 +400,9 @@ rule keys likewise (the `global` tenant keeps the unsuffixed keys). The
 in-memory graph, the role-hierarchy memo and the per-request memo of the
 assignments are per tenant too, so a worker or a command switching tenant does
 not see the previous tenant's graph or assignments. The write API
-and `rbac:cache:clear` invalidate the current tenant's keys.
+and `rbac:cache:clear` invalidate the current tenant's keys; the write API also
+resets everything kept in memory (graphs, rules, role hierarchy, assignments),
+as `kernel.reset` does between two requests of a worker.
 
 ### Shared tables, assignments per tenant
 

@@ -55,6 +55,22 @@ final class CachedItemStorageTest extends TestCase
         self::assertNotNull($storage->getItem('record.product.read'));
     }
 
+    public function testResetForgetsTheGraphInMemory(): void
+    {
+        $source = (new InMemoryItemStorage())->role('ROLE_EDITOR');
+        $pool = new ArrayAdapter();
+        $storage = new CachedItemStorage($source, $pool);
+        self::assertNull($storage->getItem('record.product.read'));
+
+        // A write: DoctrineRbacManager deletes the pool's key, then resets the storage.
+        $source->permission('record.product.read');
+        $pool->deleteItem(CachedItemStorage::CACHE_KEY);
+        self::assertNull($storage->getItem('record.product.read'), 'still the graph in memory');
+        $storage->reset();
+
+        self::assertNotNull($storage->getItem('record.product.read'));
+    }
+
     public function testKeepsOneGraphPerTenant(): void
     {
         $tenants = new FixedTenantContext('acme');

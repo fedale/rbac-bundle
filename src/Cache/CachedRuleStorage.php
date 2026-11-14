@@ -6,6 +6,7 @@ use Fedale\RbacBundle\Contract\RuleStorageInterface;
 use Fedale\RbacBundle\Contract\TenantContextInterface;
 use Fedale\RbacBundle\Dto\AuthRule;
 use Psr\Cache\CacheItemPoolInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
 /**
  * PSR-6 decorator for rule definitions (auth_rule), cached per name. Also
@@ -17,7 +18,7 @@ use Psr\Cache\CacheItemPoolInterface;
  *
  * With a TenantContextInterface the rules are kept per tenant (see CacheKeys).
  */
-final class CachedRuleStorage implements RuleStorageInterface
+final class CachedRuleStorage implements RuleStorageInterface, ResetInterface
 {
     public const CACHE_PREFIX = 'fedale_rbac.rule.';
 
@@ -32,6 +33,15 @@ final class CachedRuleStorage implements RuleStorageInterface
         private readonly ?CacheWriteGuardInterface $guard = null,
         private readonly ?TenantContextInterface $tenants = null,
     ) {
+    }
+
+    /**
+     * Forgets the rules kept in memory: between two requests of a worker, and after a write of
+     * the management API (DoctrineRbacManager), which only deletes the pool's key.
+     */
+    public function reset(): void
+    {
+        $this->local = [];
     }
 
     public function getRule(string $name): ?AuthRule

@@ -25,6 +25,20 @@ final class RbacRoleHierarchyTest extends TestCase
         self::assertSame(['ROLE_ADMIN', 'ROLE_EDITOR', 'ROLE_USER'], $reachable);
     }
 
+    public function testResetForgetsTheClosures(): void
+    {
+        $items = (new InMemoryItemStorage())->role('ROLE_ADMIN')->role('ROLE_EDITOR');
+        $hierarchy = new RbacRoleHierarchy($items);
+        self::assertSame(['ROLE_ADMIN'], $hierarchy->getReachableRoleNames(['ROLE_ADMIN']));
+
+        $items->child('ROLE_ADMIN', 'ROLE_EDITOR');
+        $hierarchy->reset();
+        $reachable = $hierarchy->getReachableRoleNames(['ROLE_ADMIN']);
+
+        sort($reachable);
+        self::assertSame(['ROLE_ADMIN', 'ROLE_EDITOR'], $reachable);
+    }
+
     public function testExcludesPermissionChildren(): void
     {
         $items = (new InMemoryItemStorage())

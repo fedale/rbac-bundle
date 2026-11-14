@@ -35,6 +35,7 @@ use Symfony\Component\HttpKernel\Bundle\AbstractBundle;
 use Symfony\Component\Security\Http\Event\AuthenticationTokenCreatedEvent;
 
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
+use function Symfony\Component\DependencyInjection\Loader\Configurator\tagged_iterator;
 
 final class FedaleRbacBundle extends AbstractBundle
 {
@@ -50,6 +51,13 @@ final class FedaleRbacBundle extends AbstractBundle
      * tenancy.scoped_assignments (one graph shared by every tenant).
      */
     public const GRAPH_TENANT = 'fedale_rbac.graph_tenant_context';
+
+    /**
+     * Services keeping RBAC data in memory (ResetInterface): reset between two
+     * requests of a worker (kernel.reset) and after every write of
+     * DoctrineRbacManager.
+     */
+    public const MEMO_TAG = 'fedale_rbac.memo';
 
     public function configure(DefinitionConfigurator $definition): void
     {
@@ -212,11 +220,15 @@ final class FedaleRbacBundle extends AbstractBundle
                     ->args([service('doctrine.orm.entity_manager')]);
 
                 $services->set(CachedItemStorage::class)
-                    ->args([service(DoctrineItemStorage::class), service($pool), $ttl, CachedItemStorage::CACHE_KEY, service(TransactionCacheWriteGuard::class), service(self::GRAPH_TENANT)]);
+                    ->args([service(DoctrineItemStorage::class), service($pool), $ttl, CachedItemStorage::CACHE_KEY, service(TransactionCacheWriteGuard::class), service(self::GRAPH_TENANT)])
+                    ->tag('kernel.reset', ['method' => 'reset'])
+                    ->tag(self::MEMO_TAG);
                 $services->alias(ItemStorageInterface::class, CachedItemStorage::class);
 
                 $services->set(CachedRuleStorage::class)
-                    ->args([service(DoctrineRuleStorage::class), service($pool), $ttl, CachedRuleStorage::CACHE_PREFIX, service(TransactionCacheWriteGuard::class), service(self::GRAPH_TENANT)]);
+                    ->args([service(DoctrineRuleStorage::class), service($pool), $ttl, CachedRuleStorage::CACHE_PREFIX, service(TransactionCacheWriteGuard::class), service(self::GRAPH_TENANT)])
+                    ->tag('kernel.reset', ['method' => 'reset'])
+                    ->tag(self::MEMO_TAG);
                 $services->alias(RuleStorageInterface::class, CachedRuleStorage::class);
 
                 // Targeted cache clear command (only meaningful when cache is on).
@@ -231,7 +243,8 @@ final class FedaleRbacBundle extends AbstractBundle
             // Per-request memoization of assignments (always).
             $services->set(MemoizedAssignmentStorage::class)
                 ->args([service(DoctrineAssignmentStorage::class), service(self::GRAPH_TENANT)])
-                ->tag('kernel.reset', ['method' => 'reset']);
+                ->tag('kernel.reset', ['method' => 'reset'])
+                ->tag(self::MEMO_TAG);
             $services->alias(AssignmentStorageInterface::class, MemoizedAssignmentStorage::class);
 
             // Write API (management): mutations + cache invalidation.
@@ -240,6 +253,7 @@ final class FedaleRbacBundle extends AbstractBundle
                     service('doctrine.orm.entity_manager'),
                     $cacheEnabled ? service($pool) : null,
                     service(self::GRAPH_TENANT),
+                    tagged_iterator(self::MEMO_TAG),
                 ]);
             $services->alias(RbacManagerInterface::class, DoctrineRbacManager::class);
         }
@@ -248,7 +262,9 @@ final class FedaleRbacBundle extends AbstractBundle
         if ($config['override_role_hierarchy']) {
             $services->set(RbacRoleHierarchy::class)
                 ->decorate('security.role_hierarchy')
-                ->args([service(ItemStorageInterface::class), service(self::GRAPH_TENANT)]);
+                ->args([service(ItemStorageInterface::class), service(self::GRAPH_TENANT)])
+                ->tag('kernel.reset', ['method' => 'reset'])
+                ->tag(self::MEMO_TAG);
         }
 
         // Role voter replacing Symfony's (see ReplaceRoleVotersPass). Needed for

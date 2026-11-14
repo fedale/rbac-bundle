@@ -5,6 +5,7 @@ namespace Fedale\RbacBundle\Security;
 use Fedale\RbacBundle\Contract\ItemStorageInterface;
 use Fedale\RbacBundle\Contract\TenantContextInterface;
 use Symfony\Component\Security\Core\Role\RoleHierarchyInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
 /**
  * RoleHierarchyInterface fed by the RBAC graph (auth_item + auth_item_child)
@@ -21,7 +22,7 @@ use Symfony\Component\Security\Core\Role\RoleHierarchyInterface;
  * cached at the ItemStorage level (see CachedItemStorage). The memo is kept per
  * tenant, since each tenant may have its own graph.
  */
-final class RbacRoleHierarchy implements RoleHierarchyInterface
+final class RbacRoleHierarchy implements RoleHierarchyInterface, ResetInterface
 {
     /** @var array<string, string[]> */
     private array $memo = [];
@@ -30,6 +31,15 @@ final class RbacRoleHierarchy implements RoleHierarchyInterface
         private readonly ItemStorageInterface $items,
         private readonly ?TenantContextInterface $tenants = null,
     ) {
+    }
+
+    /**
+     * Forgets the closures: between two requests of a worker, and after a write of the
+     * management API (DoctrineRbacManager).
+     */
+    public function reset(): void
+    {
+        $this->memo = [];
     }
 
     public function getReachableRoleNames(array $roles): array

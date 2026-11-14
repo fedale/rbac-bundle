@@ -6,6 +6,7 @@ use Fedale\RbacBundle\Contract\ItemStorageInterface;
 use Fedale\RbacBundle\Contract\TenantContextInterface;
 use Fedale\RbacBundle\Dto\AuthItem;
 use Psr\Cache\CacheItemPoolInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
 /**
  * PSR-6 decorator: materializes the ENTIRE static graph (auth_item +
@@ -25,7 +26,7 @@ use Psr\Cache\CacheItemPoolInterface;
  * memory (see CacheKeys): the source is expected to serve the current tenant's
  * graph (e.g. its own RBAC schema).
  */
-final class CachedItemStorage implements ItemStorageInterface
+final class CachedItemStorage implements ItemStorageInterface, ResetInterface
 {
     public const CACHE_KEY = 'fedale_rbac.items';
 
@@ -64,6 +65,15 @@ final class CachedItemStorage implements ItemStorageInterface
     public function allItems(): iterable
     {
         return array_values($this->graph()['items']);
+    }
+
+    /**
+     * Forgets the graphs kept in memory: between two requests of a worker, and after a write
+     * of the management API (DoctrineRbacManager), which only deletes the pool's key.
+     */
+    public function reset(): void
+    {
+        $this->graphs = [];
     }
 
     /**
