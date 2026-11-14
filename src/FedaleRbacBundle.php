@@ -181,6 +181,14 @@ final class FedaleRbacBundle extends AbstractBundle
         );
         $container->parameters()->set('fedale_rbac.scoped_assignments', $tenancy['scoped_assignments']);
 
+        // The tenant the item graph and the rules belong to: the current one
+        // when each tenant has its own tables; 'global' with scoped assignments,
+        // where the graph is shared, so a write invalidates it for every tenant.
+        $services->alias(
+            self::GRAPH_TENANT,
+            $tenancy['scoped_assignments'] ? GlobalTenantContext::class : TenantContextInterface::class,
+        );
+
         $cacheEnabled = $config['cache']['enabled'];
         $pool = $config['cache']['pool'];
         $ttl = $config['cache']['ttl'];
@@ -197,16 +205,16 @@ final class FedaleRbacBundle extends AbstractBundle
                     ->args([service('doctrine.orm.entity_manager')]);
 
                 $services->set(CachedItemStorage::class)
-                    ->args([service(DoctrineItemStorage::class), service($pool), $ttl, CachedItemStorage::CACHE_KEY, service(TransactionCacheWriteGuard::class), service(TenantContextInterface::class)]);
+                    ->args([service(DoctrineItemStorage::class), service($pool), $ttl, CachedItemStorage::CACHE_KEY, service(TransactionCacheWriteGuard::class), service(self::GRAPH_TENANT)]);
                 $services->alias(ItemStorageInterface::class, CachedItemStorage::class);
 
                 $services->set(CachedRuleStorage::class)
-                    ->args([service(DoctrineRuleStorage::class), service($pool), $ttl, CachedRuleStorage::CACHE_PREFIX, service(TransactionCacheWriteGuard::class), service(TenantContextInterface::class)]);
+                    ->args([service(DoctrineRuleStorage::class), service($pool), $ttl, CachedRuleStorage::CACHE_PREFIX, service(TransactionCacheWriteGuard::class), service(self::GRAPH_TENANT)]);
                 $services->alias(RuleStorageInterface::class, CachedRuleStorage::class);
 
                 // Targeted cache clear command (only meaningful when cache is on).
                 $services->set(ClearCacheCommand::class)
-                    ->args([service($pool), service(ItemStorageInterface::class), service(TenantContextInterface::class)])
+                    ->args([service($pool), service(ItemStorageInterface::class), service(self::GRAPH_TENANT)])
                     ->tag('console.command');
             } else {
                 $services->alias(ItemStorageInterface::class, DoctrineItemStorage::class);
@@ -224,7 +232,7 @@ final class FedaleRbacBundle extends AbstractBundle
                 ->args([
                     service('doctrine.orm.entity_manager'),
                     $cacheEnabled ? service($pool) : null,
-                    service(TenantContextInterface::class),
+                    service(self::GRAPH_TENANT),
                 ]);
             $services->alias(RbacManagerInterface::class, DoctrineRbacManager::class);
         }
@@ -233,7 +241,7 @@ final class FedaleRbacBundle extends AbstractBundle
         if ($config['override_role_hierarchy']) {
             $services->set(RbacRoleHierarchy::class)
                 ->decorate('security.role_hierarchy')
-                ->args([service(ItemStorageInterface::class), service(TenantContextInterface::class)]);
+                ->args([service(ItemStorageInterface::class), service(self::GRAPH_TENANT)]);
         }
 
         // Role voter replacing Symfony's (see ReplaceRoleVotersPass). Needed for
