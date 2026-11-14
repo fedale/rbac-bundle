@@ -40,12 +40,19 @@ final class ExpressionRuleTest extends TestCase
         self::assertFalse($rule->execute($token, $this->item(), $publishedByOther), 'different author');
     }
 
-    private function rule(string $expression): ExpressionRule
+    public function testExposesTheCurrentTenant(): void
+    {
+        self::assertTrue($this->rule('tenant == "acme"', 'acme')->execute($this->token(), $this->item()));
+        self::assertTrue($this->rule('tenant == "global"')->execute($this->token(), $this->item()), 'default tenant');
+    }
+
+    private function rule(string $expression, string $tenant = 'global'): ExpressionRule
     {
         return new ExpressionRule(
             new ExpressionLanguage(),
             $expression,
             new StubAuthorizationChecker(),
+            $tenant,
         );
     }
 

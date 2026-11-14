@@ -2,9 +2,9 @@
 
 namespace Fedale\RbacBundle\Command;
 
-use Fedale\RbacBundle\Cache\CachedItemStorage;
-use Fedale\RbacBundle\Cache\CachedRuleStorage;
+use Fedale\RbacBundle\Cache\CacheKeys;
 use Fedale\RbacBundle\Contract\ItemStorageInterface;
+use Fedale\RbacBundle\Contract\TenantContextInterface;
 use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -18,6 +18,9 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  * the pool. Useful after seeding the tables out-of-band (SQL/fixtures), which
  * bypasses the write API's automatic invalidation.
  *
+ * Clears the current tenant's keys (TenantContextInterface); without tenants,
+ * the only set there is.
+ *
  * Registered only when the cache is enabled.
  */
 #[AsCommand(
@@ -29,6 +32,7 @@ final class ClearCacheCommand extends Command
     public function __construct(
         private readonly CacheItemPoolInterface $pool,
         private readonly ItemStorageInterface $items,
+        private readonly TenantContextInterface $tenants,
     ) {
         parent::__construct();
     }
@@ -37,18 +41,19 @@ final class ClearCacheCommand extends Command
     {
         $io = new SymfonyStyle($input, $output);
 
-        $keys = [CachedItemStorage::CACHE_KEY];
+        $tenantId = $this->tenants->getTenantId();
+        $keys = [CacheKeys::items($tenantId)];
 
         foreach ($this->items->allItems() as $item) {
             if (null !== $item->ruleName) {
-                $keys[] = CachedRuleStorage::CACHE_PREFIX . sha1($item->ruleName);
+                $keys[] = CacheKeys::rule($item->ruleName, $tenantId);
             }
         }
 
         $keys = array_values(array_unique($keys));
         $this->pool->deleteItems($keys);
 
-        $io->success(sprintf('Cleared %d RBAC cache key(s).', \count($keys)));
+        $io->success(sprintf('Cleared %d RBAC cache key(s) of tenant "%s".', \count($keys), $tenantId));
 
         return Command::SUCCESS;
     }

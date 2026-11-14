@@ -18,12 +18,17 @@ use Fedale\RbacBundle\Contract\ItemStorageInterface;
 use Fedale\RbacBundle\Contract\RbacManagerInterface;
 use Fedale\RbacBundle\Contract\RuleInterface;
 use Fedale\RbacBundle\Contract\RuleStorageInterface;
+use Fedale\RbacBundle\Contract\TenantContextInterface;
+use Fedale\RbacBundle\DependencyInjection\Compiler\ReplaceRoleVotersPass;
 use Fedale\RbacBundle\Security\AssignedRolesInjector;
 use Fedale\RbacBundle\Security\AssignmentRolesProvider;
 use Fedale\RbacBundle\Security\RbacRoleHierarchy;
+use Fedale\RbacBundle\Security\RbacRoleVoter;
+use Fedale\RbacBundle\Tenant\GlobalTenantContext;
 use Fedale\RbacBundle\Twig\RbacExtension;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
 use Twig\Extension\AbstractExtension;
+use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\HttpKernel\Bundle\AbstractBundle;
@@ -33,6 +38,12 @@ use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 
 final class FedaleRbacBundle extends AbstractBundle
 {
+    /**
+     * TenantContextInterface used for assignments: the app's context with
+     * tenancy.scoped_assignments, GlobalTenantContext otherwise.
+     */
+    public const ASSIGNMENT_TENANT = 'fedale_rbac.assignment_tenant_context';
+
     public function configure(DefinitionConfigurator $definition): void
     {
         $definition->rootNode()
@@ -65,6 +76,19 @@ final class FedaleRbacBundle extends AbstractBundle
                 ->scalarNode('provider')
                     ->defaultValue('doctrine')
                 ->end()
+                ->arrayNode('tenancy')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        // Service id of the app's TenantContextInterface. null =
+                        // single tenant (always 'global'). On its own it keys the
+                        // cache per tenant: enough when each tenant has its own
+                        // RBAC tables (schema/database).
+                        ->scalarNode('context')->defaultNull()->end()
+                        // Shared tables, assignments scoped by auth_assignment.tenant_id:
+                        // a user's roles and permissions depend on the current tenant.
+                        ->booleanNode('scoped_assignments')->defaultFalse()->end()
+                    ->end()
+                ->end()
             ->end();
     }
 
@@ -78,6 +102,9 @@ final class FedaleRbacBundle extends AbstractBundle
 
         $container->registerForAutoconfiguration(RuleInterface::class)
             ->addTag('fedale_rbac.rule');
+
+        // Before SecurityBundle's AddSecurityVotersPass (priority 0) collects the voters.
+        $container->addCompilerPass(new ReplaceRoleVotersPass(), PassConfig::TYPE_BEFORE_OPTIMIZATION, 10);
     }
 
     /**
@@ -141,6 +168,19 @@ final class FedaleRbacBundle extends AbstractBundle
                 $config['super_admin_role'],
             ]);
 
+        // Current tenant: the app's service, or always 'global'.
+        $tenancy = $config['tenancy'];
+        $services->set(GlobalTenantContext::class);
+        $services->alias(TenantContextInterface::class, $tenancy['context'] ?? GlobalTenantContext::class);
+
+        // The tenant assignments are read in: the current one only with scoped
+        // assignments; otherwise always 'global' (one tenant per set of tables).
+        $services->alias(
+            self::ASSIGNMENT_TENANT,
+            $tenancy['scoped_assignments'] ? TenantContextInterface::class : GlobalTenantContext::class,
+        );
+        $container->parameters()->set('fedale_rbac.scoped_assignments', $tenancy['scoped_assignments']);
+
         $cacheEnabled = $config['cache']['enabled'];
         $pool = $config['cache']['pool'];
         $ttl = $config['cache']['ttl'];
@@ -157,16 +197,16 @@ final class FedaleRbacBundle extends AbstractBundle
                     ->args([service('doctrine.orm.entity_manager')]);
 
                 $services->set(CachedItemStorage::class)
-                    ->args([service(DoctrineItemStorage::class), service($pool), $ttl, CachedItemStorage::CACHE_KEY, service(TransactionCacheWriteGuard::class)]);
+                    ->args([service(DoctrineItemStorage::class), service($pool), $ttl, CachedItemStorage::CACHE_KEY, service(TransactionCacheWriteGuard::class), service(TenantContextInterface::class)]);
                 $services->alias(ItemStorageInterface::class, CachedItemStorage::class);
 
                 $services->set(CachedRuleStorage::class)
-                    ->args([service(DoctrineRuleStorage::class), service($pool), $ttl, CachedRuleStorage::CACHE_PREFIX, service(TransactionCacheWriteGuard::class)]);
+                    ->args([service(DoctrineRuleStorage::class), service($pool), $ttl, CachedRuleStorage::CACHE_PREFIX, service(TransactionCacheWriteGuard::class), service(TenantContextInterface::class)]);
                 $services->alias(RuleStorageInterface::class, CachedRuleStorage::class);
 
                 // Targeted cache clear command (only meaningful when cache is on).
                 $services->set(ClearCacheCommand::class)
-                    ->args([service($pool), service(ItemStorageInterface::class)])
+                    ->args([service($pool), service(ItemStorageInterface::class), service(TenantContextInterface::class)])
                     ->tag('console.command');
             } else {
                 $services->alias(ItemStorageInterface::class, DoctrineItemStorage::class);
@@ -175,7 +215,8 @@ final class FedaleRbacBundle extends AbstractBundle
 
             // Per-request memoization of assignments (always).
             $services->set(MemoizedAssignmentStorage::class)
-                ->args([service(DoctrineAssignmentStorage::class)]);
+                ->args([service(DoctrineAssignmentStorage::class)])
+                ->tag('kernel.reset', ['method' => 'reset']);
             $services->alias(AssignmentStorageInterface::class, MemoizedAssignmentStorage::class);
 
             // Write API (management): mutations + cache invalidation.
@@ -183,6 +224,7 @@ final class FedaleRbacBundle extends AbstractBundle
                 ->args([
                     service('doctrine.orm.entity_manager'),
                     $cacheEnabled ? service($pool) : null,
+                    service(TenantContextInterface::class),
                 ]);
             $services->alias(RbacManagerInterface::class, DoctrineRbacManager::class);
         }
@@ -191,7 +233,23 @@ final class FedaleRbacBundle extends AbstractBundle
         if ($config['override_role_hierarchy']) {
             $services->set(RbacRoleHierarchy::class)
                 ->decorate('security.role_hierarchy')
-                ->args([service(ItemStorageInterface::class)]);
+                ->args([service(ItemStorageInterface::class), service(TenantContextInterface::class)]);
+        }
+
+        // Role voter replacing Symfony's (see ReplaceRoleVotersPass). Needed for
+        // the RBAC hierarchy too: without a role_hierarchy in security.yaml
+        // Symfony registers only the plain RoleVoter, which never reads
+        // security.role_hierarchy. With scoped assignments it also adds the
+        // current tenant's roles at decision time.
+        if ($config['override_role_hierarchy'] || $tenancy['scoped_assignments']) {
+            $services->set(RbacRoleVoter::class)
+                ->args([
+                    service('security.role_hierarchy'),
+                    service(AssignmentRolesProvider::class),
+                    service(self::ASSIGNMENT_TENANT),
+                    service(VoterConfig::class),
+                ])
+                ->tag('security.voter', ['priority' => 245]);
         }
 
         // Optional fallback to inject roles into the token.

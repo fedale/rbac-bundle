@@ -3,6 +3,7 @@
 namespace Fedale\RbacBundle\Security;
 
 use Fedale\RbacBundle\Contract\ItemStorageInterface;
+use Fedale\RbacBundle\Contract\TenantContextInterface;
 use Symfony\Component\Security\Core\Role\RoleHierarchyInterface;
 
 /**
@@ -17,7 +18,8 @@ use Symfony\Component\Security\Core\Role\RoleHierarchyInterface;
  *
  * Note: it is provider-agnostic (depends on ItemStorageInterface, not on a
  * specific DB). The closure is memoized per request; the underlying graph is
- * cached at the ItemStorage level (see CachedItemStorage).
+ * cached at the ItemStorage level (see CachedItemStorage). The memo is kept per
+ * tenant, since each tenant may have its own graph.
  */
 final class RbacRoleHierarchy implements RoleHierarchyInterface
 {
@@ -26,12 +28,13 @@ final class RbacRoleHierarchy implements RoleHierarchyInterface
 
     public function __construct(
         private readonly ItemStorageInterface $items,
+        private readonly ?TenantContextInterface $tenants = null,
     ) {
     }
 
     public function getReachableRoleNames(array $roles): array
     {
-        $key = implode("\0", $roles);
+        $key = ($this->tenants?->getTenantId() ?? TenantContextInterface::GLOBAL) . "\0\0" . implode("\0", $roles);
 
         if (isset($this->memo[$key])) {
             return $this->memo[$key];

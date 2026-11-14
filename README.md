@@ -86,6 +86,9 @@ fedale_rbac:
         pool: cache.app
         ttl: null                        # seconds, or null (manual invalidation)
     provider: doctrine                   # 'doctrine' or a custom storage service id
+    tenancy:
+        context: null                    # service id of your TenantContextInterface (see Multi-tenancy)
+        scoped_assignments: false        # true = assignments scoped per tenant in shared tables
 ```
 
 ## Database schema (Doctrine provider)
@@ -128,12 +131,13 @@ CREATE TABLE auth_item_child (
 CREATE TABLE auth_assignment (
     item_name  VARCHAR(64)  NOT NULL,
     user_id    VARCHAR(255) NOT NULL,        -- the Symfony user identifier (e.g. email)
+    tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'global', -- see Multi-tenancy
     created_at DATETIME NOT NULL,
-    PRIMARY KEY (item_name, user_id),
+    PRIMARY KEY (item_name, user_id, tenant_id),
     CONSTRAINT fk_assignment_item FOREIGN KEY (item_name) REFERENCES auth_item (name)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
-CREATE INDEX idx_auth_assignment_user ON auth_assignment (user_id);
+CREATE INDEX idx_auth_assignment_user ON auth_assignment (user_id, tenant_id);
 ```
 
 Generate the migration with `php bin/console doctrine:migrations:diff` after
@@ -217,6 +221,11 @@ edges from `auth_item_child` (transitive closure). It **replaces** the
 mirrored in `auth_item_child`. Permissions do not enter the role hierarchy
 (they are resolved by `can()`).
 
+`isGranted(ROLE_*)` is answered by the bundle's `RbacRoleVoter`, which replaces
+Symfony's `RoleVoter`/`RoleHierarchyVoter`: Symfony registers only the plain
+`RoleVoter` when `security.yaml` has no `role_hierarchy`, and that one never reads
+the hierarchy.
+
 ## Rules (`auth_rule`)
 
 A rule attached to an item via `rule_name` runs during `can()` (node gate). Two
@@ -247,7 +256,7 @@ delegate to one of your own voters: `$this->security->isGranted('MY_ATTR', $para
 An ExpressionLanguage string in `auth_rule.expression`, evaluated by
 `ExpressionRule`. Variables: `user`, `token`, `subject` (the `$subject` of
 `can()`, which may be a **map**), `item`, `roles`, `auth_checker` (for
-`is_granted(...)`). Examples:
+`is_granted(...)`), `tenant` (the current tenant id, `global` without tenancy). Examples:
 
 ```
 subject.getAuthor() == user
@@ -307,8 +316,8 @@ public function removeItem(string $name): void;
 public function renameItem(string $name, string $newName): void; // keeps its edges and assignments
 public function addChild(string $parent, string $child): void;
 public function removeChild(string $parent, string $child): void;
-public function assign(string $userId, string $item): void;
-public function revoke(string $userId, string $item): void;
+public function assign(string $userId, string $item, string $tenantId = 'global'): void;
+public function revoke(string $userId, string $item, string $tenantId = 'global'): void;
 public function addRule(string $name, ?string $serviceId = null, ?string $expression = null): void;
 public function removeRule(string $name): void;
 ```
@@ -347,6 +356,96 @@ transactions short.
 A custom cache setup can pass its own `CacheWriteGuardInterface` as the last
 argument of `CachedItemStorage` and `CachedRuleStorage`.
 
+## Multi-tenancy
+
+Two setups are supported. Both start from a `TenantContextInterface` that tells
+the bundle the tenant of the current decision; it is read on every
+`can()`/`isGranted()`, so the tenant can come from the request (host, route,
+header) and change from one request to the next.
+
+```php
+use Fedale\RbacBundle\Contract\TenantContextInterface;
+
+final class HostTenantContext implements TenantContextInterface
+{
+    public function __construct(private readonly RequestStack $requests) {}
+
+    public function getTenantId(): string
+    {
+        $host = $this->requests->getMainRequest()?->getHost();
+
+        return null !== $host ? explode('.', $host)[0] : self::GLOBAL;
+    }
+}
+```
+
+The id `global` (`TenantContextInterface::GLOBAL`) is reserved. Without a
+`tenancy.context` the bundle uses `GlobalTenantContext`, which always answers
+`global`: a single-tenant app sees no difference.
+
+### Tables per tenant (schema or database per tenant)
+
+Each tenant has its own `auth_*` tables, and the app points the connection at the
+current tenant's (e.g. PostgreSQL `search_path`). Roles and permissions belong to
+the tenant. Only the context is needed:
+
+```yaml
+fedale_rbac:
+    tenancy:
+        context: App\Tenant\HostTenantContext
+```
+
+The bundle then keeps the cache per tenant: `fedale_rbac.items.<tenant>`, and the
+rule keys likewise (the `global` tenant keeps the unsuffixed keys). The
+in-memory graph and the role-hierarchy memo are per tenant too, so a worker or a
+command switching tenant does not see the previous tenant's graph. The write API
+and `rbac:cache:clear` invalidate the current tenant's keys.
+
+### Shared tables, assignments per tenant
+
+One set of roles and permissions for every tenant; what changes is who has what:
+a user may be `ROLE_ADMIN` in `acme` and `ROLE_VIEWER` in `globex`.
+
+```yaml
+fedale_rbac:
+    tenancy:
+        context: App\Tenant\HostTenantContext
+        scoped_assignments: true
+```
+
+- Every assignment has a `tenant_id`. An assignment in `global` applies in every
+  tenant (e.g. a platform admin); the others only in their tenant.
+- `can()` seeds from the global assignments plus the current tenant's.
+- The **token holds the global roles only** (`AssignmentRolesProvider`,
+  `AssignedRolesUserProvider`): they do not depend on the request, so the token
+  does not change when the tenant does. Symfony logs a user out when the
+  refreshed user's roles differ from the token's.
+- `RbacRoleVoter` adds the current tenant's roles to `isGranted(ROLE_*)` at
+  decision time, through the role hierarchy. Code reading
+  `$token->getRoleNames()` (or the `roles` variable of an expression rule) sees
+  the global roles only: check with `isGranted()`.
+- `assign()` and `revoke()` take the tenant; `revoke()` removes the assignment of
+  exactly that tenant.
+- `rbac:assign`, `rbac:revoke`, `rbac:list-assignments` and `rbac:check` get an
+  `--assignment-tenant` option, defaulting to the current tenant. It is not called
+  `--tenant` so as not to clash with an app's own global `--tenant` option.
+
+Expression rules get a `tenant` variable in both setups, e.g.
+`subject.getTenantId() == tenant`.
+
+Isolating the data itself (one tenant's records never reaching another) is the
+app's job, e.g. with a Doctrine filter; RBAC only answers "may this user, in this
+tenant, do this?".
+
+### Upgrading an existing installation
+
+- Doctrine provider: `auth_assignment` gains `tenant_id` (default `'global'`, so
+  existing rows stay global) and its primary key becomes
+  `(item_name, user_id, tenant_id)`. Generate the migration with
+  `doctrine:migrations:diff`.
+- Custom providers: `AssignmentStorageInterface::getAssignments()` takes a second
+  argument, `string $tenantId = TenantContextInterface::GLOBAL`.
+
 ## Custom provider (no Doctrine)
 
 Set `provider:` to anything other than `doctrine` and register services for the
@@ -362,6 +461,8 @@ php bin/console rbac:list-items
 php bin/console rbac:list-assignments <user>
 php bin/console rbac:check <user> <item>   # static reachability (rules NOT evaluated)
 ```
+
+With `tenancy.scoped_assignments`, both take `--assignment-tenant=<id>`.
 
 ## Tests
 

@@ -3,6 +3,7 @@
 namespace Fedale\RbacBundle\Cache;
 
 use Fedale\RbacBundle\Contract\ItemStorageInterface;
+use Fedale\RbacBundle\Contract\TenantContextInterface;
 use Fedale\RbacBundle\Dto\AuthItem;
 use Psr\Cache\CacheItemPoolInterface;
 
@@ -19,15 +20,21 @@ use Psr\Cache\CacheItemPoolInterface;
  * While the guard refuses caching (a database transaction is open), the graph is read from
  * the source on every call and neither stored nor memoized: it may hold items the transaction
  * has just written, and may yet roll back.
+ *
+ * With a TenantContextInterface the graph is kept per tenant, in the pool and in
+ * memory (see CacheKeys): the source is expected to serve the current tenant's
+ * graph (e.g. its own RBAC schema).
  */
 final class CachedItemStorage implements ItemStorageInterface
 {
     public const CACHE_KEY = 'fedale_rbac.items';
 
     /**
-     * @var array{items: array<string, AuthItem>, children: array<string, string[]>, parents: array<string, string[]>}|null
+     * Graphs memoized per tenant.
+     *
+     * @var array<string, array{items: array<string, AuthItem>, children: array<string, string[]>, parents: array<string, string[]>}>
      */
-    private ?array $graph = null;
+    private array $graphs = [];
 
     public function __construct(
         private readonly ItemStorageInterface $inner,
@@ -35,6 +42,7 @@ final class CachedItemStorage implements ItemStorageInterface
         private readonly ?int $ttl = null,
         private readonly string $key = self::CACHE_KEY,
         private readonly ?CacheWriteGuardInterface $guard = null,
+        private readonly ?TenantContextInterface $tenants = null,
     ) {
     }
 
@@ -68,14 +76,16 @@ final class CachedItemStorage implements ItemStorageInterface
             return $this->build();
         }
 
-        if (null !== $this->graph) {
-            return $this->graph;
+        $tenantId = $this->tenants?->getTenantId() ?? TenantContextInterface::GLOBAL;
+
+        if (isset($this->graphs[$tenantId])) {
+            return $this->graphs[$tenantId];
         }
 
-        $cacheItem = $this->pool->getItem($this->key);
+        $cacheItem = $this->pool->getItem(CacheKeys::items($tenantId, $this->key));
 
         if ($cacheItem->isHit()) {
-            return $this->graph = $cacheItem->get();
+            return $this->graphs[$tenantId] = $cacheItem->get();
         }
 
         $graph = $this->build();
@@ -88,7 +98,7 @@ final class CachedItemStorage implements ItemStorageInterface
 
         $this->pool->save($cacheItem);
 
-        return $this->graph = $graph;
+        return $this->graphs[$tenantId] = $graph;
     }
 
     /**

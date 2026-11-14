@@ -2,6 +2,7 @@
 
 namespace Fedale\RbacBundle\Command;
 
+use Fedale\RbacBundle\Contract\TenantContextInterface;
 use Fedale\RbacBundle\Contract\AssignmentStorageInterface;
 use Fedale\RbacBundle\Contract\ItemStorageInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -12,8 +13,9 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 /**
- * Lists the items directly assigned to a user (auth_assignment), with their
- * type (role/permission). Read-only.
+ * Lists the items directly assigned to a user (auth_assignment) that apply in
+ * a tenant (its own plus the global ones), with their type (role/permission).
+ * Read-only.
  */
 #[AsCommand(
     name: 'rbac:list-assignments',
@@ -21,9 +23,13 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 )]
 final class ListAssignmentsCommand extends Command
 {
+    use AssignmentTenantOption;
+
     public function __construct(
         private readonly AssignmentStorageInterface $assignments,
         private readonly ItemStorageInterface $items,
+        private readonly TenantContextInterface $tenants,
+        private readonly bool $scopedAssignments = false,
     ) {
         parent::__construct();
     }
@@ -31,6 +37,8 @@ final class ListAssignmentsCommand extends Command
     protected function configure(): void
     {
         $this->addArgument('user', InputArgument::REQUIRED, 'User identifier');
+
+        $this->addAssignmentTenantOption();
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -40,7 +48,7 @@ final class ListAssignmentsCommand extends Command
 
         $rows = [];
 
-        foreach ($this->assignments->getAssignments($user) as $name) {
+        foreach ($this->assignments->getAssignments($user, $this->assignmentTenant($input)) as $name) {
             $item = $this->items->getItem($name);
 
             $rows[] = [

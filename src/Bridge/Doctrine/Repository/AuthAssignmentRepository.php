@@ -5,6 +5,7 @@ namespace Fedale\RbacBundle\Bridge\Doctrine\Repository;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 use Fedale\RbacBundle\Bridge\Doctrine\Entity\AuthAssignment;
+use Fedale\RbacBundle\Contract\TenantContextInterface;
 
 /**
  * @extends ServiceEntityRepository<AuthAssignment>
@@ -17,16 +18,19 @@ final class AuthAssignmentRepository extends ServiceEntityRepository
     }
 
     /**
-     * Names of the items assigned to a user.
+     * Names of the items assigned to a user that apply in $tenantId: the
+     * tenant's own assignments plus the global ones.
      *
      * @return string[]
      */
-    public function findItemNamesByUser(string $userIdentifier): array
+    public function findItemNamesByUser(string $userIdentifier, string $tenantId = TenantContextInterface::GLOBAL): array
     {
         $rows = $this->createQueryBuilder('a')
-            ->select('IDENTITY(a.item) AS name')
+            ->select('DISTINCT IDENTITY(a.item) AS name')
             ->andWhere('a.userId = :uid')
+            ->andWhere('a.tenantId IN (:tenants)')
             ->setParameter('uid', $userIdentifier)
+            ->setParameter('tenants', array_values(array_unique([TenantContextInterface::GLOBAL, $tenantId])))
             ->getQuery()
             ->getScalarResult();
 

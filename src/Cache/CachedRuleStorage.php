@@ -3,6 +3,7 @@
 namespace Fedale\RbacBundle\Cache;
 
 use Fedale\RbacBundle\Contract\RuleStorageInterface;
+use Fedale\RbacBundle\Contract\TenantContextInterface;
 use Fedale\RbacBundle\Dto\AuthRule;
 use Psr\Cache\CacheItemPoolInterface;
 
@@ -13,12 +14,14 @@ use Psr\Cache\CacheItemPoolInterface;
  *
  * While the guard refuses caching (a database transaction is open), rules are read from the
  * source and neither stored nor memoized, as CachedItemStorage does.
+ *
+ * With a TenantContextInterface the rules are kept per tenant (see CacheKeys).
  */
 final class CachedRuleStorage implements RuleStorageInterface
 {
     public const CACHE_PREFIX = 'fedale_rbac.rule.';
 
-    /** @var array<string, AuthRule|null> */
+    /** @var array<string, AuthRule|null> keyed by tenant + "\0" + rule name */
     private array $local = [];
 
     public function __construct(
@@ -27,6 +30,7 @@ final class CachedRuleStorage implements RuleStorageInterface
         private readonly ?int $ttl = null,
         private readonly string $prefix = self::CACHE_PREFIX,
         private readonly ?CacheWriteGuardInterface $guard = null,
+        private readonly ?TenantContextInterface $tenants = null,
     ) {
     }
 
@@ -36,16 +40,19 @@ final class CachedRuleStorage implements RuleStorageInterface
             return $this->inner->getRule($name);
         }
 
-        if (\array_key_exists($name, $this->local)) {
-            return $this->local[$name];
+        $tenantId = $this->tenants?->getTenantId() ?? TenantContextInterface::GLOBAL;
+        $local = $tenantId . "\0" . $name;
+
+        if (\array_key_exists($local, $this->local)) {
+            return $this->local[$local];
         }
 
-        $cacheItem = $this->pool->getItem($this->prefix . sha1($name));
+        $cacheItem = $this->pool->getItem(CacheKeys::rule($name, $tenantId, $this->prefix));
 
         if ($cacheItem->isHit()) {
             $value = $cacheItem->get();
 
-            return $this->local[$name] = (false === $value ? null : $value);
+            return $this->local[$local] = (false === $value ? null : $value);
         }
 
         $rule = $this->inner->getRule($name);
@@ -58,6 +65,6 @@ final class CachedRuleStorage implements RuleStorageInterface
 
         $this->pool->save($cacheItem);
 
-        return $this->local[$name] = $rule;
+        return $this->local[$local] = $rule;
     }
 }

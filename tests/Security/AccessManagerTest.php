@@ -6,6 +6,7 @@ use Fedale\RbacBundle\Config\VoterConfig;
 use Fedale\RbacBundle\Contract\RuleResolverInterface;
 use Fedale\RbacBundle\Security\AccessManager;
 use Fedale\RbacBundle\Tests\Fixtures\CallbackRule;
+use Fedale\RbacBundle\Tests\Fixtures\FixedTenantContext;
 use Fedale\RbacBundle\Tests\Fixtures\InMemoryAssignmentStorage;
 use Fedale\RbacBundle\Tests\Fixtures\InMemoryItemStorage;
 use Fedale\RbacBundle\Tests\Fixtures\MapRuleResolver;
@@ -131,14 +132,38 @@ final class AccessManagerTest extends TestCase
             new TokenStorage(),
             new StubAuthorizationChecker(),
             new VoterConfig(enabled: true, superAdminRole: 'ROLE_SUPER_ADMIN'),
+            new FixedTenantContext(),
         );
 
         self::assertFalse($manager->can('EDIT_POST'));
     }
 
+    public function testTenantAssignmentsApplyOnlyInTheirTenant(): void
+    {
+        $items = (new InMemoryItemStorage())
+            ->role('ROLE_MANAGER')
+            ->permission('EDIT_INVOICE')
+            ->child('ROLE_MANAGER', 'EDIT_INVOICE');
+        $byTenant = ['acme' => ['u' => ['ROLE_MANAGER']]];
+
+        self::assertTrue($this->manager($items, [], byTenant: $byTenant, tenant: 'acme')->can('EDIT_INVOICE'));
+        self::assertFalse($this->manager($items, [], byTenant: $byTenant, tenant: 'other')->can('EDIT_INVOICE'), 'another tenant');
+        self::assertFalse($this->manager($items, [], byTenant: $byTenant)->can('EDIT_INVOICE'), 'the global tenant');
+    }
+
+    public function testGlobalAssignmentsApplyInEveryTenant(): void
+    {
+        $items = (new InMemoryItemStorage())->permission('EDIT_INVOICE');
+
+        $manager = $this->manager($items, ['u' => ['EDIT_INVOICE']], tenant: 'acme');
+
+        self::assertTrue($manager->can('EDIT_INVOICE'));
+    }
+
     /**
-     * @param array<string, string[]> $assignments
-     * @param string[]                $grantedRoles
+     * @param array<string, string[]>                $assignments global assignments
+     * @param string[]                               $grantedRoles
+     * @param array<string, array<string, string[]>> $byTenant
      */
     private function manager(
         InMemoryItemStorage $items,
@@ -146,17 +171,20 @@ final class AccessManagerTest extends TestCase
         ?RuleResolverInterface $resolver = null,
         bool $enabled = true,
         array $grantedRoles = [],
+        array $byTenant = [],
+        string $tenant = 'global',
     ): AccessManager {
         $tokenStorage = new TokenStorage();
         $tokenStorage->setToken(new UsernamePasswordToken(new InMemoryUser('u', null), 'main'));
 
         return new AccessManager(
             $items,
-            new InMemoryAssignmentStorage($assignments),
+            new InMemoryAssignmentStorage($assignments, $byTenant),
             $resolver ?? new MapRuleResolver(),
             $tokenStorage,
             new StubAuthorizationChecker($grantedRoles),
             new VoterConfig(enabled: $enabled, superAdminRole: 'ROLE_SUPER_ADMIN'),
+            new FixedTenantContext($tenant),
         );
     }
 }

@@ -2,6 +2,7 @@
 
 namespace Fedale\RbacBundle\Command;
 
+use Fedale\RbacBundle\Contract\TenantContextInterface;
 use Fedale\RbacBundle\Contract\RbacManagerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -16,8 +17,12 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 )]
 final class RevokeCommand extends Command
 {
+    use AssignmentTenantOption;
+
     public function __construct(
         private readonly RbacManagerInterface $manager,
+        private readonly TenantContextInterface $tenants,
+        private readonly bool $scopedAssignments = false,
     ) {
         parent::__construct();
     }
@@ -27,6 +32,8 @@ final class RevokeCommand extends Command
         $this
             ->addArgument('user', InputArgument::REQUIRED, 'User identifier (as returned by getUserIdentifier())')
             ->addArgument('item', InputArgument::REQUIRED, 'Item to revoke');
+
+        $this->addAssignmentTenantOption();
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -34,10 +41,11 @@ final class RevokeCommand extends Command
         $io = new SymfonyStyle($input, $output);
         $user = (string) $input->getArgument('user');
         $item = (string) $input->getArgument('item');
+        $tenant = $this->assignmentTenant($input);
 
-        $this->manager->revoke($user, $item);
+        $this->manager->revoke($user, $item, $tenant);
 
-        $io->success(sprintf('"%s" revoked from "%s".', $item, $user));
+        $io->success(sprintf('"%s" revoked from "%s"%s.', $item, $user, $this->scopedAssignments ? sprintf(' in tenant "%s"', $tenant) : ''));
 
         return Command::SUCCESS;
     }

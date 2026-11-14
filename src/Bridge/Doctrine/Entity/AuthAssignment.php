@@ -4,19 +4,24 @@ namespace Fedale\RbacBundle\Bridge\Doctrine\Entity;
 
 use Doctrine\ORM\Mapping as ORM;
 use Fedale\RbacBundle\Bridge\Doctrine\Repository\AuthAssignmentRepository;
+use Fedale\RbacBundle\Contract\TenantContextInterface;
 
 /**
  * `auth_assignment` table (Yii2 RBAC): associates an auth item (role *or*
  * permission) with a user. The system's single user->item source (see README:
- * User::getRoles() reads this table). Composite PK (item_name, user_id);
- * item_name FK -> auth_item.name with ON DELETE CASCADE. Only `created_at`.
+ * User::getRoles() reads this table). Composite PK (item_name, user_id,
+ * tenant_id); item_name FK -> auth_item.name with ON DELETE CASCADE. Only
+ * `created_at`.
+ *
+ * `tenant_id` scopes the assignment to a tenant; the reserved value 'global'
+ * (the default) makes it apply in every tenant.
  *
  * `user_id` is VARCHAR(255) (not 64 as in Yii2) to accommodate Symfony
  * identifiers (e.g. email).
  */
 #[ORM\Entity(repositoryClass: AuthAssignmentRepository::class)]
 #[ORM\Table(name: 'auth_assignment')]
-#[ORM\Index(columns: ['user_id'], name: 'idx_auth_assignment_user')]
+#[ORM\Index(columns: ['user_id', 'tenant_id'], name: 'idx_auth_assignment_user')]
 #[ORM\HasLifecycleCallbacks]
 class AuthAssignment
 {
@@ -29,13 +34,18 @@ class AuthAssignment
     #[ORM\Column(name: 'user_id', length: 255)]
     private string $userId = '';
 
+    #[ORM\Id]
+    #[ORM\Column(name: 'tenant_id', length: 64, options: ['default' => TenantContextInterface::GLOBAL])]
+    private string $tenantId = TenantContextInterface::GLOBAL;
+
     #[ORM\Column]
     private ?\DateTimeImmutable $createdAt = null;
 
-    public function __construct(AuthItem $item, string $userId)
+    public function __construct(AuthItem $item, string $userId, string $tenantId = TenantContextInterface::GLOBAL)
     {
         $this->item = $item;
         $this->userId = $userId;
+        $this->tenantId = $tenantId;
     }
 
     #[ORM\PrePersist]
@@ -52,6 +62,11 @@ class AuthAssignment
     public function getUserId(): string
     {
         return $this->userId;
+    }
+
+    public function getTenantId(): string
+    {
+        return $this->tenantId;
     }
 
     public function getCreatedAt(): ?\DateTimeImmutable

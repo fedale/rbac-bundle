@@ -25,9 +25,17 @@ interface RbacManagerInterface
 
     public function removeChild(string $parent, string $child): void;
 
-    public function assign(string $userId, string $item): void;
+    /**
+     * Assigns $item to the user in $tenantId. An assignment in the global
+     * tenant applies in every tenant.
+     */
+    public function assign(string $userId, string $item, string $tenantId = TenantContextInterface::GLOBAL): void;
 
-    public function revoke(string $userId, string $item): void;
+    /**
+     * Removes the assignment made in exactly $tenantId (a global assignment is
+     * not touched by a revoke in another tenant).
+     */
+    public function revoke(string $userId, string $item, string $tenantId = TenantContextInterface::GLOBAL): void;
 
     public function addRule(string $name, ?string $serviceId = null, ?string $expression = null): void;
 
