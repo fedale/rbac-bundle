@@ -223,7 +223,7 @@ final class FedaleRbacBundle extends AbstractBundle
 
             // Per-request memoization of assignments (always).
             $services->set(MemoizedAssignmentStorage::class)
-                ->args([service(DoctrineAssignmentStorage::class)])
+                ->args([service(DoctrineAssignmentStorage::class), service(self::GRAPH_TENANT)])
                 ->tag('kernel.reset', ['method' => 'reset']);
             $services->alias(AssignmentStorageInterface::class, MemoizedAssignmentStorage::class);
 

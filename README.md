@@ -397,8 +397,9 @@ fedale_rbac:
 
 The bundle then keeps the cache per tenant: `fedale_rbac.items.<tenant>`, and the
 rule keys likewise (the `global` tenant keeps the unsuffixed keys). The
-in-memory graph and the role-hierarchy memo are per tenant too, so a worker or a
-command switching tenant does not see the previous tenant's graph. The write API
+in-memory graph, the role-hierarchy memo and the per-request memo of the
+assignments are per tenant too, so a worker or a command switching tenant does
+not see the previous tenant's graph or assignments. The write API
 and `rbac:cache:clear` invalidate the current tenant's keys.
 
 ### Shared tables, assignments per tenant

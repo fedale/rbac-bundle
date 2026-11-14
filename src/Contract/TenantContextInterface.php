@@ -6,7 +6,7 @@ namespace Fedale\RbacBundle\Contract;
  * Tells the bundle which tenant the current decision belongs to.
  *
  * The app implements it (from the host, a route attribute, a header, the
- * session...) and points `fedale_rbac.tenant_context` at its service. It is
+ * session...) and points `fedale_rbac.tenancy.context` at its service. It is
  * read at decision time, on every can()/isGranted() call, so the tenant may
  * change from one request to the next without touching the security token.
  *
