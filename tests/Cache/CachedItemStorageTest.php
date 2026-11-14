@@ -3,6 +3,8 @@
 namespace Fedale\RbacBundle\Tests\Cache;
 
 use Fedale\RbacBundle\Cache\CachedItemStorage;
+use Fedale\RbacBundle\Tests\Fixtures\FixedTenantContext;
+use Fedale\RbacBundle\Tests\Fixtures\TenantSwitchingItemStorage;
 use Fedale\RbacBundle\Tests\Fixtures\InMemoryItemStorage;
 use Fedale\RbacBundle\Tests\Fixtures\SwitchableCacheWriteGuard;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -51,5 +53,25 @@ final class CachedItemStorageTest extends TestCase
         $source->permission('record.product.read');
 
         self::assertNotNull($storage->getItem('record.product.read'));
+    }
+
+    public function testKeepsOneGraphPerTenant(): void
+    {
+        $tenants = new FixedTenantContext('acme');
+        $source = new TenantSwitchingItemStorage($tenants, [
+            'acme' => (new InMemoryItemStorage())->role('ROLE_ACME'),
+            'globex' => (new InMemoryItemStorage())->role('ROLE_GLOBEX'),
+        ]);
+        $pool = new ArrayAdapter();
+        $storage = new CachedItemStorage($source, $pool, tenants: $tenants);
+
+        self::assertNotNull($storage->getItem('ROLE_ACME'));
+        $tenants->tenantId = 'globex';
+        self::assertNull($storage->getItem('ROLE_ACME'), "acme's graph is not served to globex");
+        self::assertNotNull($storage->getItem('ROLE_GLOBEX'));
+
+        self::assertTrue($pool->getItem(CachedItemStorage::CACHE_KEY . '.acme')->isHit());
+        self::assertTrue($pool->getItem(CachedItemStorage::CACHE_KEY . '.globex')->isHit());
+        self::assertFalse($pool->getItem(CachedItemStorage::CACHE_KEY)->isHit());
     }
 }

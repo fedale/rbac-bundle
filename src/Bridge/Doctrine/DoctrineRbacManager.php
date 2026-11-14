@@ -7,9 +7,9 @@ use Fedale\RbacBundle\Bridge\Doctrine\Entity\AuthAssignment;
 use Fedale\RbacBundle\Bridge\Doctrine\Entity\AuthItem;
 use Fedale\RbacBundle\Bridge\Doctrine\Entity\AuthItemChild;
 use Fedale\RbacBundle\Bridge\Doctrine\Entity\AuthRule;
-use Fedale\RbacBundle\Cache\CachedItemStorage;
-use Fedale\RbacBundle\Cache\CachedRuleStorage;
+use Fedale\RbacBundle\Cache\CacheKeys;
 use Fedale\RbacBundle\Contract\RbacManagerInterface;
+use Fedale\RbacBundle\Contract\TenantContextInterface;
 use Fedale\RbacBundle\Enum\AuthItemType;
 use Psr\Cache\CacheItemPoolInterface;
 
@@ -26,6 +26,7 @@ final class DoctrineRbacManager implements RbacManagerInterface
     public function __construct(
         private readonly EntityManagerInterface $em,
         private readonly ?CacheItemPoolInterface $cache = null,
+        private readonly ?TenantContextInterface $tenants = null,
     ) {
     }
 
@@ -93,7 +94,7 @@ final class DoctrineRbacManager implements RbacManagerInterface
         }
         foreach ($this->em->getRepository(AuthAssignment::class)->findBy(['item' => $item]) as $assignment) {
             $this->em->remove($assignment);
-            $this->em->persist(new AuthAssignment($renamed, $assignment->getUserId()));
+            $this->em->persist(new AuthAssignment($renamed, $assignment->getUserId(), $assignment->getTenantId()));
         }
         $this->em->remove($item);
         $this->em->flush();
@@ -132,28 +133,29 @@ final class DoctrineRbacManager implements RbacManagerInterface
         $this->invalidateGraph();
     }
 
-    public function assign(string $userId, string $item): void
+    public function assign(string $userId, string $item, string $tenantId = TenantContextInterface::GLOBAL): void
     {
         $authItem = $this->requireItem($item);
 
-        if (null !== $this->em->find(AuthAssignment::class, ['item' => $authItem, 'userId' => $userId])) {
-            throw new \RuntimeException(sprintf('"%s" is already assigned to "%s".', $item, $userId));
+        if (null !== $this->em->find(AuthAssignment::class, ['item' => $authItem, 'userId' => $userId, 'tenantId' => $tenantId])) {
+            throw new \RuntimeException(sprintf('"%s" is already assigned to "%s" in tenant "%s".', $item, $userId, $tenantId));
         }
 
-        $this->em->persist(new AuthAssignment($authItem, $userId));
+        $this->em->persist(new AuthAssignment($authItem, $userId, $tenantId));
         $this->em->flush();
         // Assignments are not persistently cached (per-request memoization only).
     }
 
-    public function revoke(string $userId, string $item): void
+    public function revoke(string $userId, string $item, string $tenantId = TenantContextInterface::GLOBAL): void
     {
         $assignment = $this->em->find(AuthAssignment::class, [
             'item' => $this->requireItem($item),
             'userId' => $userId,
+            'tenantId' => $tenantId,
         ]);
 
         if (null === $assignment) {
-            throw new \RuntimeException(sprintf('"%s" is not assigned to "%s".', $item, $userId));
+            throw new \RuntimeException(sprintf('"%s" is not assigned to "%s" in tenant "%s".', $item, $userId, $tenantId));
         }
 
         $this->em->remove($assignment);
@@ -221,11 +223,17 @@ final class DoctrineRbacManager implements RbacManagerInterface
 
     private function invalidateGraph(): void
     {
-        $this->cache?->deleteItem(CachedItemStorage::CACHE_KEY);
+        $this->cache?->deleteItem(CacheKeys::items($this->tenantId()));
     }
 
     private function invalidateRule(string $name): void
     {
-        $this->cache?->deleteItem(CachedRuleStorage::CACHE_PREFIX . sha1($name));
+        $this->cache?->deleteItem(CacheKeys::rule($name, $this->tenantId()));
+    }
+
+    /** The tenant whose graph is written: the current one (its RBAC schema). */
+    private function tenantId(): string
+    {
+        return $this->tenants?->getTenantId() ?? TenantContextInterface::GLOBAL;
     }
 }

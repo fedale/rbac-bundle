@@ -5,6 +5,8 @@ namespace Fedale\RbacBundle\Security;
 use Fedale\RbacBundle\Contract\RuleInterface;
 use Fedale\RbacBundle\Contract\RuleResolverInterface;
 use Fedale\RbacBundle\Contract\RuleStorageInterface;
+use Fedale\RbacBundle\Contract\TenantContextInterface;
+use Fedale\RbacBundle\Tenant\GlobalTenantContext;
 use Psr\Container\ContainerInterface;
 use Symfony\Component\ExpressionLanguage\ExpressionLanguage;
 use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
@@ -24,6 +26,7 @@ final class RuleResolver implements RuleResolverInterface
         private readonly ContainerInterface $ruleLocator,
         private readonly ExpressionLanguage $expressionLanguage,
         private readonly AuthorizationCheckerInterface $authChecker,
+        private readonly TenantContextInterface $tenants = new GlobalTenantContext(),
     ) {
     }
 
@@ -59,7 +62,7 @@ final class RuleResolver implements RuleResolverInterface
         }
 
         if (null !== $def->expression) {
-            return new ExpressionRule($this->expressionLanguage, $def->expression, $this->authChecker);
+            return new ExpressionRule($this->expressionLanguage, $def->expression, $this->authChecker, $this->tenants->getTenantId());
         }
 
         return null;

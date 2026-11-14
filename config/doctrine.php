@@ -13,7 +13,11 @@ use Fedale\RbacBundle\Command\AssignCommand;
 use Fedale\RbacBundle\Command\RemoveChildCommand;
 use Fedale\RbacBundle\Command\RemoveItemCommand;
 use Fedale\RbacBundle\Command\RevokeCommand;
+use Fedale\RbacBundle\FedaleRbacBundle;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
+
+use function Symfony\Component\DependencyInjection\Loader\Configurator\param;
+use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 
 /**
  * Doctrine provider wiring, imported only when `provider: doctrine`. Requires
@@ -43,6 +47,10 @@ return static function (ContainerConfigurator $container): void {
     $services->set(RemoveItemCommand::class);
     $services->set(AddChildCommand::class);
     $services->set(RemoveChildCommand::class);
-    $services->set(AssignCommand::class);
-    $services->set(RevokeCommand::class);
+    $services->set(AssignCommand::class)
+        ->arg('$tenants', service(FedaleRbacBundle::ASSIGNMENT_TENANT))
+        ->arg('$scopedAssignments', param('fedale_rbac.scoped_assignments'));
+    $services->set(RevokeCommand::class)
+        ->arg('$tenants', service(FedaleRbacBundle::ASSIGNMENT_TENANT))
+        ->arg('$scopedAssignments', param('fedale_rbac.scoped_assignments'));
 };

@@ -3,6 +3,7 @@
 namespace Fedale\RbacBundle\Security;
 
 use Fedale\RbacBundle\Contract\RuleInterface;
+use Fedale\RbacBundle\Contract\TenantContextInterface;
 use Fedale\RbacBundle\Dto\AuthItem;
 use Symfony\Component\ExpressionLanguage\ExpressionLanguage;
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
@@ -17,7 +18,8 @@ use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
  *   - token        -> the current TokenInterface
  *   - subject      -> can()'s $params (scalar, object or map)
  *   - item         -> the AuthItem being evaluated
- *   - roles        -> the token's role names
+ *   - roles        -> the token's role names (global roles only)
+ *   - tenant       -> the current tenant id ('global' without tenancy)
  *   - auth_checker -> to use is_granted(...) inside the expression
  *
  * Examples: `subject.getAuthor() == user`,
@@ -29,6 +31,7 @@ final class ExpressionRule implements RuleInterface
         private readonly ExpressionLanguage $expressionLanguage,
         private readonly string $expression,
         private readonly AuthorizationCheckerInterface $authChecker,
+        private readonly string $tenantId = TenantContextInterface::GLOBAL,
     ) {
     }
 
@@ -41,6 +44,7 @@ final class ExpressionRule implements RuleInterface
             'item' => $item,
             'roles' => $token->getRoleNames(),
             'auth_checker' => $this->authChecker,
+            'tenant' => $this->tenantId,
         ]);
     }
 }

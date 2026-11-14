@@ -2,6 +2,7 @@
 
 namespace Fedale\RbacBundle\Command;
 
+use Fedale\RbacBundle\Contract\TenantContextInterface;
 use Fedale\RbacBundle\Contract\AssignmentStorageInterface;
 use Fedale\RbacBundle\Contract\ItemStorageInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -25,9 +26,13 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 )]
 final class CheckAccessCommand extends Command
 {
+    use AssignmentTenantOption;
+
     public function __construct(
         private readonly AssignmentStorageInterface $assignments,
         private readonly ItemStorageInterface $items,
+        private readonly TenantContextInterface $tenants,
+        private readonly bool $scopedAssignments = false,
     ) {
         parent::__construct();
     }
@@ -36,6 +41,8 @@ final class CheckAccessCommand extends Command
     {
         $this->addArgument('user', InputArgument::REQUIRED, 'User identifier');
         $this->addArgument('item', InputArgument::REQUIRED, 'Item name (role or permission)');
+
+        $this->addAssignmentTenantOption();
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -44,7 +51,7 @@ final class CheckAccessCommand extends Command
         $user = (string) $input->getArgument('user');
         $target = (string) $input->getArgument('item');
 
-        $seeds = array_fill_keys($this->assignments->getAssignments($user), true);
+        $seeds = array_fill_keys($this->assignments->getAssignments($user, $this->assignmentTenant($input)), true);
 
         $reachable = $this->reachable($target, $seeds);
 
