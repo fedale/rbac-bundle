@@ -56,11 +56,23 @@ final class DoctrineRbacManager implements RbacManagerInterface
         $this->invalidateGraph();
     }
 
+    /**
+     * The edges and the assignments of the item are removed through the entity manager, in the
+     * same flush: the foreign keys' ON DELETE CASCADE would remove the rows, but an edge or an
+     * assignment the entity manager already holds would stay managed, pointing at a removed item,
+     * and fail the next flush.
+     */
     public function removeItem(string $name): void
     {
         $item = $this->requireItem($name);
 
-        // FK ON DELETE CASCADE removes related edges and assignments.
+        $edges = $this->em->getRepository(AuthItemChild::class);
+        foreach ([...$edges->findBy(['parent' => $item]), ...$edges->findBy(['child' => $item])] as $edge) {
+            $this->em->remove($edge);
+        }
+        foreach ($this->em->getRepository(AuthAssignment::class)->findBy(['item' => $item]) as $assignment) {
+            $this->em->remove($assignment);
+        }
         $this->em->remove($item);
         $this->em->flush();
 
