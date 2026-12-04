@@ -118,6 +118,18 @@ final class DoctrineRbacManager implements RbacManagerInterface
         $this->invalidateGraph();
     }
 
+    public function describeItem(string $name, ?string $description): void
+    {
+        $item = $this->requireItem($name);
+        if ($item->getDescription() === $description) {
+            return;
+        }
+        $item->setDescription($description);
+        $this->em->flush();
+        // The items are cached with their descriptions.
+        $this->invalidateGraph();
+    }
+
     public function addChild(string $parent, string $child): void
     {
         $parentItem = $this->requireItem($parent);

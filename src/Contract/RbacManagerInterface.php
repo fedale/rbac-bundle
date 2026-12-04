@@ -21,6 +21,11 @@ interface RbacManagerInterface
      */
     public function renameItem(string $name, string $newName): void;
 
+    /**
+     * Gives an item a new description; null takes it away.
+     */
+    public function describeItem(string $name, ?string $description): void;
+
     public function addChild(string $parent, string $child): void;
 
     public function removeChild(string $parent, string $child): void;
